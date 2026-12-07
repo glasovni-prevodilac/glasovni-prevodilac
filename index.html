@@ -350,6 +350,13 @@
   .set-tile .tile-sub{ font-size:13px; color: var(--text-dim); }
   .set-tile .tile-chev{ color: var(--text-dim); font-size:24px; line-height:1; }
   .set-version{ text-align:center; font-size:12.5px; color: var(--text-dim); padding-top:14px; }
+  /* MODUL dnevnik-gresaka v1 — CSS */
+  .set-version .err-count{ display:block; margin:4px auto 0; padding:4px 8px; border:none; background:none; font:inherit; font-size:13px; font-weight:600; color:var(--danger); cursor:pointer; }
+  .err-actions{ display:flex; gap:10px; margin-bottom:6px; }
+  .err-actions .btn{ flex:1; }
+  .err-row{ padding:12px 0; border-bottom:1px solid color-mix(in srgb, var(--text) 14%, transparent); }
+  .err-row .err-meta{ font-size:12.5px; font-weight:600; color:var(--text-dim); }
+  .err-row .err-msg{ font-size:15px; color:var(--text); margin-top:3px; line-height:1.35; overflow-wrap:anywhere; }
   .set-sub .field:last-child{ margin-bottom:0; }
   .field{ margin-bottom:14px; }
   .field label{ display:block; font-size:13.5px; color: var(--text-dim); margin-bottom:5px; }
@@ -686,6 +693,10 @@
         <div class="field-hint" id="persistHint" style="margin:6px 4px 14px;"></div>
     </div>
 
+    <div class="set-sub" id="secErrLog" hidden>
+        <div id="errLogBody"></div>
+    </div>
+
     <div class="set-sub" id="secGuide" hidden>
         <div class="guide-intro">Dodirni naslov da pročitaš objašnjenje.</div>
         <div class="guide-list" id="guideList"></div>
@@ -798,6 +809,66 @@
 </div>
 
 <script>
+/* MODUL dnevnik-gresaka v1 (Prevodilac v105, uzor Zakazivanje / Apoteka v55): poslednjih 20 grešaka sa ovog telefona
+   (JS greške, neuspeo prevod, neuspeo upis), sa vremenom, verzijom i mestom. Vidi se tek kad ih ima: „N greške“ ispod broja
+   verzije u Podešavanjima → „Dnevnik grešaka“ (Kopiraj / Obriši dnevnik). Ne ide u rezervnu kopiju. Upis tih (bez upozorenja). */
+const ERRLOG_KEY = 'vp_errlog', ERRLOG_MAX = 20;
+function getErrLog(){ try{ const v = localStorage.getItem(ERRLOG_KEY); const a = v ? JSON.parse(v) : []; return Array.isArray(a) ? a : []; }catch(e){ return []; } }
+function logError(where, msg){
+  try{
+    const list = getErrLog();
+    list.unshift({ at: new Date().toISOString(), v: (typeof APP_VERSION!=='undefined' ? APP_VERSION : 0), where: String(where||''), msg: String(msg||'').slice(0,400) });
+    localStorage.setItem(ERRLOG_KEY, JSON.stringify(list.slice(0, ERRLOG_MAX)));
+  }catch(e){}
+  try{ updateErrBadge(); }catch(e){}
+}
+window.addEventListener('error', (e)=>{
+  if(!e || !e.message) return;
+  const f = e.filename ? ' — '+String(e.filename).split('/').pop().split('?')[0]+':'+e.lineno : '';
+  logError('aplikacija', e.message + f);
+});
+window.addEventListener('unhandledrejection', (e)=>{
+  const r = e && e.reason; logError('aplikacija', (r && r.message) ? r.message : String(r));
+});
+function greskeRec(n){ const d=n%10, s=n%100; if(d===1 && s!==11) return 'greška'; if(d>=2 && d<=4 && (s<12 || s>14)) return 'greške'; return 'grešaka'; }
+function updateErrBadge(){
+  const v = document.getElementById('appVersionLabel'); if(!v) return;
+  const n = getErrLog().length;
+  v.textContent = 'verzija ' + (typeof APP_VERSION!=='undefined' ? APP_VERSION : '');
+  if(n){ const b = document.createElement('button'); b.type = 'button'; b.className = 'err-count'; b.id = 'errCount';
+    b.textContent = n + ' ' + greskeRec(n); b.onclick = ()=> openSettingsSub('secErrLog', 'Dnevnik grešaka'); v.appendChild(b); }
+}
+function errTimeText(iso){ const d = new Date(iso), p = n=>String(n).padStart(2,'0'); return p(d.getDate())+'.'+p(d.getMonth()+1)+'. '+p(d.getHours())+':'+p(d.getMinutes()); }
+function errLogText(){ return getErrLog().map(x=> errTimeText(x.at)+' · v'+x.v+' · '+x.where+'\n'+x.msg).join('\n\n'); }
+function renderErrLog(){
+  const box = document.getElementById('errLogBody'); if(!box) return;
+  const list = getErrLog();
+  if(!list.length){ box.innerHTML = '<div class="field-hint">Nema zabeleženih grešaka.</div>'; return; }
+  box.innerHTML = '<div class="field-hint" style="margin-bottom:10px;">Greške koje se dese na ovom telefonu. Kad nešto ne radi kako treba, dodirni „Kopiraj“ i nalepi tekst u čet sa Claude-om.</div>'+
+    '<div class="err-actions"><button class="btn btn-primary" id="errCopyBtn" type="button">Kopiraj</button><button class="btn btn-ghost" id="errClearBtn" type="button">Obriši dnevnik</button></div>'+
+    list.map(x=>'<div class="err-row"><div class="err-meta">'+escapeHtml(errTimeText(x.at)+' · v'+x.v+' · '+x.where)+'</div><div class="err-msg">'+escapeHtml(x.msg)+'</div></div>').join('');
+  document.getElementById('errCopyBtn').onclick = copyErrLog;
+  document.getElementById('errClearBtn').onclick = clearErrLog;
+}
+function copyErrLog(){
+  const txt = 'Glasovni prevodilac — dnevnik grešaka\n\n'+errLogText();
+  const ok = ()=> showNote('Dnevnik je kopiran — nalepi ga u čet.');
+  const fallback = ()=>{
+    const ta = document.createElement('textarea'); ta.value = txt; ta.setAttribute('readonly',''); ta.style.cssText='position:fixed;top:-1000px;opacity:0;';
+    document.body.appendChild(ta); ta.select(); let done = false; try{ done = document.execCommand('copy'); }catch(e){}
+    ta.remove(); if(done) ok(); else showNote('Kopiranje nije uspelo.', {warn:true});
+  };
+  if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(ok, fallback); else fallback();
+}
+async function clearErrLog(){
+  const yes = await customConfirm('Obrisati dnevnik grešaka?', 'Zabeležene greške se brišu sa ovog telefona.', 'Da, obriši', true);
+  if(!yes) return;
+  try{ localStorage.removeItem(ERRLOG_KEY); }catch(e){}
+  updateErrBadge(); renderErrLog();
+  showNote('Dnevnik je obrisan.');
+}
+
+
 /* ============ state ============ */
 const DEFAULT_LANGS = [
   { label:'Ruski', code:'ru-RU' },
@@ -1491,7 +1562,7 @@ document.getElementById('exitLeaveBtn').onclick = ()=>{
 };
 
 /* ============ podešavanja: pločice i podekrani ============ */
-const APP_VERSION = 104;
+const APP_VERSION = 105;
 let settingsSubOpen = null; // id otvorenog podekrana ili null (pločice)
 function jezikWord(n){ return (n % 10 === 1 && n % 100 !== 11) ? 'jezik' : 'jezika'; }
 function renderSettingsTiles(){
@@ -1502,7 +1573,7 @@ function renderSettingsTiles(){
   document.getElementById('tileSubVoice').textContent = 'brzina ' + Math.round((speechRate - 0.6) / 0.8 * 100);
   document.getElementById('tileSubBackup').textContent = lastBackupTs ? 'poslednji bekap: ' + formatBackupDate(lastBackupTs) : 'bekap još nikad nije pravljen';
   document.getElementById('tileSubTrash').textContent = trashTileSub();
-  document.getElementById('appVersionLabel').textContent = 'verzija ' + APP_VERSION;
+  updateErrBadge();
 }
 function showSettingsTiles(){
   if(document.activeElement && settingsOverlay.contains(document.activeElement)) document.activeElement.blur();
@@ -1572,7 +1643,8 @@ const GUIDE = [
   "Gemini ključ i ostalo",
   "Za prevod je potreban Gemini API ključ: pravi se besplatno na aistudio.google.com (Get API key) i nalepi u Podešavanja → AI obrada, pa dodirni „Sačuvaj ključ“. Čuva se samo na ovom telefonu.",
   "U istom ekranu biraš model: Gemini 3.5 Flash-Lite (najjeftiniji i brz) ili Gemini 3.8 Flash (jači i skuplji). Ispod se vidi trošak i poslednje obrade: koji model je odgovorio i za koliko vremena.",
-  "Podešavanja → Izgled: tamna ili svetla pozadina i boja akcenta. Na dnu Podešavanja piše broj verzije aplikacije."
+  "Podešavanja → Izgled: tamna ili svetla pozadina i boja akcenta. Na dnu Podešavanja piše broj verzije aplikacije.",
+  "Ako se nešto pokvari (prevod ne uspe, greška u aplikaciji), ispod broja verzije se pojavi crveno „N greške“. Dodir otvara Dnevnik grešaka: „Kopiraj“ i nalepi tekst u čet sa Claude-om, „Obriši dnevnik“ ga briše. Dnevnik ne ide u bekap."
  ]
 ];
 (function renderGuide(){
@@ -1590,6 +1662,7 @@ function openSettingsSub(id, title){
   if(id === 'secTrash'){ trashSel = new Set(); resetTrashDaysField(); renderTrashList(); }
   if(id === 'secBackup'){ resetBackupDaysField(); }
   if(id === 'secApi'){ apiKeyInput.value = apiKey; renderAiPanel(); }
+  if(id === 'secErrLog'){ renderErrLog(); }
   if(id === 'secGuide'){ document.querySelectorAll('#guideList details').forEach(d=> d.open = false); }
 }
 document.querySelectorAll('#settingsTiles .set-tile[data-sub]').forEach(t=>{
@@ -2694,7 +2767,7 @@ function startCorrection(cardEl, idx){
       if(idx === chatHistory.length - 1){ showCurrentPanel(chatHistory[idx]); }
       speak(result.translation, turn.targetLangCode);
     }catch(err){
-      console.error(err);
+      console.error(err); logError('prevod (ispravka)', err && err.message ? err.message : String(err));
       saveBtn.textContent = 'Sačuvaj i prevedi ponovo';
       saveBtn.disabled = false;
       showNote(friendlyErrorMessage(err), { warn:true });
@@ -2773,7 +2846,7 @@ async function submitVoiceInput(){
     showStatus(`Obrađeno za ${_elapsed}s`, 3000); // PRIVREMENO
   }catch(err){
     const _elapsed = ((performance.now() - _t0) / 1000).toFixed(1); // PRIVREMENO
-    console.error(err);
+    console.error(err); logError('prevod', (err && err.message ? err.message : String(err)) + ` (${_elapsed}s)`);
     showStatus(''); showNote(`${friendlyErrorMessage(err)} (${_elapsed}s)`, { warn:true });
     // v89: neuspeh — vrati tekst ako u međuvremenu nije početo novo pisanje, i pokaži polje
     if(!voiceInput.value.trim()){ voiceInput.value = transcript; }
